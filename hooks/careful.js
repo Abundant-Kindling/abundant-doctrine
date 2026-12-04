@@ -168,23 +168,41 @@ for (const [pattern, reason] of [...DANGEROUS, ...SQL_PATTERNS]) {
   }
 }
 
-// The directory a command will run in: the first `cd` argument, or the hook's
-// own cwd when there is none. Shared by the commit and merge guards so the two
-// cannot parse it differently. Reads a double- or single-quoted argument and
-// backslash-escaped spaces, so a path containing a space is not cut at the
-// first space (which would leave a missing cwd and a misleading spawn error).
-function cdDir(cmd) {
-  // Find the cd on the masked command, so `echo "cd /x"` is not read as a cd,
+// The directory a guarded command will run in: the cds before it, or the
+// hook's own cwd when there are none. Shared by the commit and merge guards so
+// the two cannot parse it differently. Reads a double- or single-quoted
+// argument and backslash-escaped spaces, so a path containing a space is not
+// cut at the first space (which would leave a missing cwd and a misleading
+// spawn error).
+//
+// Which cd counts: every cd before `pos`, the guarded command's index, applied
+// in order so a relative cd resolves against the one before it. A cd inside a
+// subshell that closed before `pos` (`(cd x && ls) && git commit`) is skipped,
+// because it never changed the commit's directory. Taking only the first cd
+// refused a commit that followed a cd into one repo and then into another, and
+// let a cd placed after the commit move the guard.
+function cdDir(cmd, pos = cmd.length) {
+  const path = require('path');
+  const masked = maskQuoted(cmd);
+  let dir = process.cwd();
+  // Find each cd on the masked command, so `echo "cd /x"` is not read as a cd,
   // then parse its argument from the original, where the quoted path is
   // intact. maskQuoted keeps positions, so the index carries over.
-  const at = maskQuoted(cmd).search(/\bcd\s/);
-  if (at === -1) return process.cwd();
-  const m = cmd.slice(at).match(/^cd\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|((?:[^\s;&|\\]|\\.)+))/);
-  if (!m) return process.cwd();
-  const dir = m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1')
-            : m[2] !== undefined ? m[2]
-            : m[3].replace(/\\(.)/g, '$1');
-  return dir.replace(/^~(?=\/|$)/, require('os').homedir());
+  const cdRe = /(?:^|[;&|\n(]|\s)cd\s/g;
+  let hit;
+  while ((hit = cdRe.exec(masked)) !== null) {
+    const at = hit.index + hit[0].length - 3;        // index of the `cd`
+    if (at >= pos) break;
+    const between = masked.slice(at, pos);
+    if ((between.match(/\)/g) || []).length > (between.match(/\(/g) || []).length) continue;
+    const m = cmd.slice(at).match(/^cd\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|((?:[^\s;&|()\\]|\\.)+))/);
+    if (!m) continue;
+    const arg = m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1')
+              : m[2] !== undefined ? m[2]
+              : m[3].replace(/\\(.)/g, '$1');
+    dir = path.resolve(dir, arg.replace(/^~(?=\/|$)/, require('os').homedir()));
+  }
+  return dir;
 }
 
 // The command with every quoted span's contents replaced by underscores, same
@@ -259,7 +277,7 @@ if (commitAt !== -1) {
   }
   try {
     const { execSync } = require('child_process');
-    const cwd = cdDir(command);
+    const cwd = cdDir(command, commitAt);
     const run = (c) => execSync(c, { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
     if (branch === null) branch = run('git symbolic-ref --short HEAD');
     if (branch === 'main' || branch === 'master') {
@@ -322,7 +340,7 @@ if (mergeMatch) {
   }
   try {
     const { execFileSync } = require('child_process');
-    const cwd = cdDir(command);
+    const cwd = cdDir(command, maskedMerge.index);
     const args = ['pr', 'view', ...(selector ? [selector] : []), ...(repo ? ['-R', repo] : []), '--json', 'number,state,statusCheckRollup'];
     const out = execFileSync('gh', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
     const pr = JSON.parse(out);

@@ -96,6 +96,16 @@ check 0 "$PLAIN_DIR"    ""  "commit in a folder that is not a repo (fail open)" 
 check 2 "$UNBORN_REPO"  ""  "commit in a repo with no commits on main"         'git commit -m x'
 check 2 "$FEATURE_REPO" ""  "checkout main, then commit, from a feature branch" 'git checkout main && git commit -m x'
 
+echo "=== which cd counts ==="
+# Every cd before the guarded command, in order, relative ones resolved against
+# the cd before; a cd inside a subshell that closed first is skipped.
+check 0 "$PLAIN_DIR"    ""  "later cd wins over an earlier one"                "cd $MAIN_REPO && git status && cd $FEATURE_REPO && git commit -m x"
+check 0 "$FEATURE_REPO" ""  "cd after the commit does not move it"             "git commit -m x && cd $MAIN_REPO && ls"
+check 0 "$FEATURE_REPO" ""  "cd inside a closed subshell does not move it"     "(cd $MAIN_REPO && ls) && git commit -m x"
+check 2 "$FEATURE_REPO" ""  "cd and commit in the same subshell still guarded" "(cd $MAIN_REPO && git commit -m x)"
+check 2 "$FEATURE_REPO" ""  "relative cd resolves against the cd before it"    "cd $WORK && cd main-repo && git commit -m x"
+check 0 "$FEATURE_REPO" success "merge reads the last cd before it"            "cd $WORK/missing && cd $FEATURE_REPO && gh pr merge 1"
+
 echo "=== merge guard ==="
 check 0 "$FEATURE_REPO" success "merge with every check passing"               'gh pr merge 1'
 check 2 "$FEATURE_REPO" failure "merge with one check failing"                 'gh pr merge 1'

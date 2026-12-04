@@ -10,6 +10,7 @@ What each tagged release changes. Read the entry before you `git pull`, so you k
 - **Leak gate** (`scripts/leak-check.sh`, for maintainers): the terms file is no longer shipped. Supply your own with `LEAK_TERMS` or `--scan FILE`; without one the scan refuses to run. It now also scans commit history, and `LEAK_SKIP_HISTORY=1` skips that part with a warning.
 - **Leak gate**: the publisher identity may author commits. Commits listed by full hash in the script have their author and committer lines skipped, for an exposure that is already public on `main` and cannot be removed without a force-push. CI runs the self-test, which now covers both.
 - **Leak gate**: a GitHub no-reply address (`...@users.noreply.github.com`) is allowed on author and committer lines, because GitHub writes it as committer on every web merge. Messages are still scanned in full.
+- **Guardrail**: the commit and merge checks now read the directory from every `cd` before the command, in order, instead of the first `cd` anywhere. A commit after `cd repo-a && ... && cd repo-b` is checked in `repo-b`, a `cd` after the commit no longer moves the check, and a `cd` inside a subshell that has already closed is ignored.
 
 ## v0.1.0 (2026-11-23)
 
